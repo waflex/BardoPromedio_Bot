@@ -1,3 +1,4 @@
+const { schedule } = require("../Utils/tasks");
 const { ApiClient } = require("@twurple/api");
 const { AppTokenAuthProvider } = require("@twurple/auth");
 const Streamer = require("../Models/Streamer");
@@ -24,7 +25,7 @@ class TwitchService {
   }
 
   start() {
-    setInterval(() => this.checkStreamers(), this.checkInterval);
+    this.timer ??= schedule("Twitch", () => this.checkStreamers(), this.checkInterval);
     console.log("TwitchService started - Checking streamers every 2 minutes");
   }
 

@@ -1,26 +1,14 @@
+const { loadFiles } = require("../Functions/fileLoader");
+const { guarded } = require("../Utils/tasks");
+
 async function loadEvents(client) {
-  const { loadFiles } = require("../Functions/fileLoader");
-  const ascii = require("ascii-table");
-  const table = new ascii().setHeading("Event", "Status");
-
-  await client.events.clear();
-
-  const Files = await loadFiles("Events");
-
-  Files.forEach((file) => {
+  for (const file of await loadFiles("Events")) {
     const event = require(file);
-
-    const execute = (...args) => event.execute(...args, client);
-    client.events.set(event.name, execute);
-    if (event.rest) {
-      if (event.once) client.rest.once(event.name, execute);
-      else client.rest.on(event.name, execute);
-    } else {
-      if (event.once) client.once(event.name, execute);
-      else client.on(event.name, execute);
-    }
-    table.addRow(event.name, "🟩");
-  });
-  return console.log(table.toString(), "\nLoaded Events.");
+    const target = event.rest ? client.rest : client;
+    const execute = guarded(event.name, (...args) => event.execute(...args, client));
+    client.events.set(file, execute);
+    target[event.once ? "once" : "on"](event.name, execute);
+  }
 }
+
 module.exports = { loadEvents };

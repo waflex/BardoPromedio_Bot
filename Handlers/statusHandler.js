@@ -1,3 +1,4 @@
+const { schedule } = require("../Utils/tasks");
 const { EmbedBuilder } = require("discord.js");
 const { getAllServiceStatuses } = require("../Services/serverStatus");
 const fs = require("fs");
@@ -134,8 +135,8 @@ async function postOrUpdateStatus(client) {
 
 // ─── Iniciar monitor ──────────────────────────────────────────────────────────
 function startStatusMonitor(client) {
-  postOrUpdateStatus(client);
-  setInterval(() => postOrUpdateStatus(client), UPDATE_INTERVAL);
+  if (!STATUS_CHANNEL_ID || client.statusTimer) return;
+  client.statusTimer = schedule("Status", () => postOrUpdateStatus(client), UPDATE_INTERVAL, true);
   console.log(`[ServerStatus] Monitor iniciado. Canal: ${STATUS_CHANNEL_ID} | Intervalo: ${UPDATE_INTERVAL / 1000}s`);
 }
 

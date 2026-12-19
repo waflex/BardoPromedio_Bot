@@ -1,0 +1,123 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createRequire } = require("node:module");
+const { loadFiles } = require("../Functions/fileLoader");
+require("module-alias/register");
+// El comando streamers comprueba estas variables al cargar el módulo.
+process.env.TWITCH_CLIENT_ID = "offline-test";
+process.env.TWITCH_CLIENT_SECRET = "offline-test";
+
+test("Los modelos se registran sin conectar a MongoDB", async () => {
+  const mongoose = require("mongoose");
+  const files = await loadFiles("Models");
+  assert.ok(files.length);
+  for (const file of files) require(file);
+  assert.ok(mongoose.modelNames().length);
+  assert.equal(mongoose.connection.readyState, 0);
+});
+
+test("Los comandos se pueden serializar para Discord", async () => {
+  const files = await loadFiles("Commands");
+  assert.ok(files.length);
+  for (const file of files) assert.ok(require(file).data.toJSON().name, file);
+  assert.ok((await loadFiles("Events")).length);
+});
+
+test("La biblioteca de voz procesa una trama Opus estéreo de 20 ms", async () => {
+  const { opus } = createRequire(require.resolve("@discordjs/voice"))("prism-media");
+  const options = { rate: 48000, channels: 2, frameSize: 960 };
+  const encoder = new opus.Encoder(options);
+  const decoder = new opus.Decoder(options);
+  const frame = Buffer.alloc(options.frameSize * options.channels * 2);
+  encoder.pipe(decoder);
+  encoder.end(frame);
+  let bytes = 0;
+  for await (const chunk of decoder) bytes += chunk.length;
+  assert.equal(bytes, frame.length);
+});
+
+const { start, createClient } = require("../index");
+const { syncCommands } = require("../Handlers/commandHandler");
+const { ApplicationCommand, Collection, Events } = require("discord.js");
+const env = { DISCORD_TOKEN: "offline", MONGODB_URI: "offline" };
+
+test("No inicia sin variables obligatorias", async () => {
+  await assert.rejects(start({}), /DISCORD_TOKEN/);
+  await assert.rejects(start({ DISCORD_TOKEN: "test" }), /MONGODB_URI/);
+});
+
+test("Un fallo de MongoDB cancela el inicio de Discord", async () => {
+  let login = false;
+  const client = createClient();
+  client.login = () => { login = true; };
+  const db = {
+    connect: async () => { throw new Error("offline"); },
+    disconnect: async () => {},
+  };
+  await assert.rejects(start(env, db, () => client), /offline/);
+  assert.equal(login, false);
+});
+
+test("Arranque ordenado, eventos únicos y sincronización incremental", async t => {
+  const client = createClient();
+  t.after(() => client.destroy());
+  const steps = [];
+  client.login = async () => steps.push("Discord");
+  await start(env, { connect: async () => steps.push("MongoDB") }, () => client);
+  assert.deepEqual(steps, ["MongoDB", "Discord"]);
+  assert.equal(client.listenerCount(Events.ClientReady), 1);
+  for (const name of ["error", "playSong", "addSong", "finish"]) {
+    assert.equal(client.distube.listenerCount(name), 1);
+  }
+  const remote = new Collection();
+  let writes = 0;
+  const manager = {
+    fetch: async () => remote,
+    set: async data => {
+      writes++;
+      for (const cmd of JSON.parse(JSON.stringify(data))) {
+        remote.set(cmd.name, new ApplicationCommand(client, {
+          id: String(remote.size + 1), application_id: "1",
+          contexts: [0, 1, 2], integration_types: [0], ...cmd,
+        }));
+      }
+    },
+  };
+  const bot = { commands: client.commands, application: { commands: manager } };
+  assert.equal(await syncCommands(bot), true);
+  assert.equal(await syncCommands(bot), false);
+  assert.equal(writes, 1);
+  remote.first().description = "modified";
+  assert.equal(await syncCommands(bot), true);
+});
+
+test("Los errores tras deferReply se comunican sin exponer el error interno", async t => {
+  t.mock.method(console, "error", () => {});
+  const handler = require("../Events/Interactions/SlashCommands");
+  let reply;
+  const interaction = {
+    isButton: () => false, isChatInputCommand: () => true,
+    commandName: "test", user: { id: "1" }, deferred: true,
+    editReply: data => { reply = data; },
+  };
+  const command = { execute: async () => { throw new Error("interno"); } };
+  await handler.execute(interaction, { commands: new Map([["test", command]]) });
+  assert.match(reply.content, /No pude/);
+  assert.doesNotMatch(reply.content, /interno/);
+});
+
+test("Una tarea periódica no se solapa y vuelve a ejecutarse al terminar", async t => {
+  const { schedule } = require("../Utils/tasks");
+  let tick;
+  t.mock.method(global, "setInterval", callback => { tick = callback; });
+  const pending = Promise.withResolvers();
+  let calls = 0;
+  schedule("test", () => { calls++; return pending.promise; }, 1000);
+  const first = tick();
+  await tick();
+  assert.equal(calls, 1);
+  pending.resolve();
+  await first;
+  await tick();
+  assert.equal(calls, 2);
+});

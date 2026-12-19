@@ -1,3 +1,4 @@
+const { schedule } = require("../Utils/tasks");
 const RssFeed = require('../Models/RssFeed');
 const Parser = require('rss-parser');
 const parser = new Parser();
@@ -9,7 +10,7 @@ class RssService {
     }
 
     start() {
-        setInterval(() => this.checkFeeds(), this.checkInterval);
+        this.timer ??= schedule("RSS", () => this.checkFeeds(), this.checkInterval);
     }
 
     async checkFeeds() {

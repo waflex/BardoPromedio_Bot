@@ -1,15 +1,6 @@
-const mongoose = require('mongoose');
-require('dotenv').config();
+const mongoose = require("mongoose");
 
-mongoose.connect(process.env.MONGODB_URI, {
-    useNewUrlParser: true,
-    useUnifiedTopology: true,
-})
-.then(() => {
-    console.log('MongoDB connected successfully');
-})
-.catch(err => {
-    console.error('MongoDB connection error:', err);
-});
-
-module.exports = mongoose;
+module.exports = {
+  connect: uri => mongoose.connect(uri),
+  disconnect: () => mongoose.disconnect(),
+};
