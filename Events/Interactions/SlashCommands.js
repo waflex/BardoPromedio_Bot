@@ -12,7 +12,9 @@ module.exports = {
   name: Events.InteractionCreate,
   async execute(interaction, client) {
     try {
-      if (interaction.isButton()) return await musicButtonHandler(client, interaction);
+      if (interaction.isButton() || interaction.isStringSelectMenu?.()) {
+        return await musicButtonHandler(client, interaction);
+      }
       if (!interaction.isChatInputCommand()) return;
       const command = client.commands.get(interaction.commandName);
       if (!command) return notify(interaction, "Este comando ya no existe.");
@@ -26,8 +28,15 @@ module.exports = {
         cooldowns.set(key, setTimeout(() => cooldowns.delete(key), delay).unref());
       }
       await command.execute(interaction, client);
+      if (["pause", "resume", "loop", "volume", "remove"].includes(interaction.commandName)) {
+        const queue = client.distube.getQueue(interaction.guild);
+        if (queue) await require("../../Utils/tavern").refresh(queue);
+      }
     } catch (error) {
       console.error("[Interaccion]", interaction.commandName ?? "button", error.name, error.code);
+      if (interaction.isButton() && interaction.deferred) {
+        return interaction.followUp({ content: "No pude actualizar la taberna.", flags: MessageFlags.Ephemeral });
+      }
       await notify(interaction, "No pude completar la solicitud. Intenta de nuevo.");
     }
   },

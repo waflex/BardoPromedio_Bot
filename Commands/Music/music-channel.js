@@ -41,6 +41,7 @@ module.exports = {
           config = new GuildConfig({ guildId });
         }
 
+        if (config.musicChannelId !== channel.id) config.musicChannelMessageId = null;
         config.musicChannelId = channel.id;
         config.updatedAt = new Date();
         await config.save();

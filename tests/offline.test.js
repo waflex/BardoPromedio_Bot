@@ -41,6 +41,66 @@ const { syncCommands } = require("../Handlers/commandHandler");
 const { ApplicationCommand, Collection, Events } = require("discord.js");
 const env = { DISCORD_TOKEN: "offline", MONGODB_URI: "offline" };
 
+test("Taberna: un mensaje, tres escenas y controles solo desde la misma sala", async t => {
+  const { refresh, isCurrent } = require("../Utils/tavern");
+  const handle = require("../Handlers/musicButtonHandler");
+  const { MessageFlags, MessagePayload } = require("discord.js");
+  const GuildConfig = require("../Models/GuildConfig");
+  t.mock.method(GuildConfig, "findOne", async () => null);
+  const edits = [];
+  const message = { id: "42", edit: async data => {
+    edits.push(data);
+    return message;
+  } };
+  const channel = { guild: { channels: { cache: new Map() } }, send: async data => {
+    edits.push(data);
+    return message;
+  } };
+  const queue = {
+    id: "test", textChannel: channel, voiceChannel: { id: "room" }, volume: 50,
+    songs: [{ name: "Test", duration: 120, formattedDuration: "2:00" }],
+    currentTime: 30, formattedCurrentTime: "0:30", repeatMode: 0,
+    pause() { this.paused = true; },
+  };
+  t.after(() => refresh(queue, true));
+  await refresh(queue);
+  assert.ok(isCurrent(queue, message.id));
+  await refresh(queue);
+  assert.equal(edits[1].files, undefined);
+  const client = { distube: { getQueue: () => queue } };
+  const interaction = {
+    message, customId: "music_play_pause", member: { voice: { channelId: "other" } },
+    user: { id: "1" }, reply: data => data, deferUpdate: async () => {},
+  };
+  assert.equal((await handle(client, interaction)).flags, MessageFlags.Ephemeral);
+  assert.ok(!queue.paused);
+  interaction.member.voice.channelId = "room";
+  await handle(client, interaction);
+  assert.ok(queue.paused);
+  await refresh(queue, true);
+  assert.ok(!isCurrent(queue, message.id));
+  assert.deepEqual(edits.map(edit => edit.files?.[0].name), ["tocando.png", undefined, "pausa.png", "descanso.png"]);
+  for (const edit of edits) {
+    assert.equal(edit.flags, MessageFlags.IsComponentsV2);
+    assert.doesNotThrow(() => JSON.stringify(edit));
+    if (edit.files) {
+      const files = await new MessagePayload({}, edit).resolveFiles();
+      assert.ok(files.files[0].data.length > 100);
+    }
+  }
+});
+
+test("El repertorio conserva los ID al paginar y distingue pistas repetidas", () => {
+  const { page } = require("../Handlers/musicButtonHandler");
+  const songs = Array.from({ length: 8 }, () => ({ name: "La misma pieza" }));
+  const list = index => page({ id: "test2" }, songs, "queue", index, "42");
+  const first = list(0);
+  assert.match(list(1).content, /#7/);
+  assert.match(first.content, /#2/);
+  assert.equal(first.content, list(0).content);
+  assert.equal(first.components[0].toJSON().components[0].disabled, true);
+});
+
 test("No inicia sin variables obligatorias", async () => {
   await assert.rejects(start({}), /DISCORD_TOKEN/);
   await assert.rejects(start({ DISCORD_TOKEN: "test" }), /MONGODB_URI/);
@@ -120,4 +180,27 @@ test("Una tarea periódica no se solapa y vuelve a ejecutarse al terminar", asyn
   await first;
   await tick();
   assert.equal(calls, 2);
+});
+
+test("Seek valida la duración y requiere compartir el canal de voz", async () => {
+  const command = require("../Commands/Music/seek");
+  let called;
+  let position = 100;
+  const queue = { voiceChannel: { id: "room" }, songs: [{ duration: 100 }], stopped: true,
+    seek: async value => { called = value; } };
+  const interaction = {
+    guild: {}, member: { voice: { channelId: "room" } },
+    client: { distube: { getQueue: () => queue } },
+    options: { getInteger: () => position },
+    reply: async () => {}, deferReply: async () => {}, editReply: async () => {},
+  };
+  await command.execute(interaction);
+  assert.equal(called, undefined);
+  position = 40;
+  interaction.member.voice.channelId = "other";
+  await command.execute(interaction);
+  assert.equal(called, undefined);
+  interaction.member.voice.channelId = "room";
+  await command.execute(interaction);
+  assert.equal(called, 40);
 });

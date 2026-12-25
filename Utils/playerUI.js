@@ -1,96 +1,63 @@
-const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
-const { getQueueId } = require("./musicUtils");
+const path = require("node:path");
+const {
+  ContainerBuilder, MediaGalleryBuilder, TextDisplayBuilder, ActionRowBuilder,
+  ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, MessageFlags, escapeMarkdown,
+} = require("discord.js");
 
-function createPlayerEmbed(queue, currentSong) {
-  const embed = new EmbedBuilder()
-    .setTitle("🎵 Reproductor de Música")
-    .setColor("Blurple")
-    .setTimestamp();
-
-  if (!queue || !currentSong) {
-    embed.setDescription("No hay música reproduciéndose actualmente.");
-    return embed;
-  }
-
-  const queueList = queue.songs
-    .slice(0, 10) // Show first 10 songs
-    .map((song, index) => {
-      const id = getQueueId(queue.id, song);
-      const prefix = index === 0 ? "▶️" : `${index + 1}.`;
-      const userStr = song.user ? `(${song.user.username})` : "";
-      return `${prefix} **${song.name}** \`${song.formattedDuration}\` ${userStr} [ID: #${id}]`;
-    })
-    .join("\n");
-
-  embed
-    .setDescription(`**Reproduciendo ahora:**\n▶️ **${currentSong.name}** \`${currentSong.formattedDuration}\`\n\n**Cola (${queue.songs.length} canciones):**\n${queueList || "Vacía"}`)
-    .addFields(
-      { name: "Volumen", value: `${queue.volume}%`, inline: true },
-      { name: "Repetición", value: queue.repeatMode === 0 ? "Desactivada" : queue.repeatMode === 1 ? "Canción" : "Cola", inline: true },
-      { name: "Autoplay", value: queue.autoplay ? "Activado" : "Desactivado", inline: true }
-    );
-
-  if (currentSong.thumbnail) {
-    embed.setThumbnail(currentSong.thumbnail);
-  }
-
-  return embed;
+function title(text, limit = 95) {
+  return escapeMarkdown(Array.from(text || "Sin título").slice(0, limit).join("").replace(/\s+/g, " "));
 }
 
-function createPlayerButtons(queue) {
-  const isPlaying = queue && !queue.paused;
-
-  const row = new ActionRowBuilder().addComponents(
-    ButtonBuilder()
-      .setCustomId("music_prev")
-      .setEmoji("⏮")
-      .setStyle(ButtonStyle.Secondary)
-      .setDisabled(!queue || queue.songs.length < 2),
-    ButtonBuilder()
-      .setCustomId("music_play_pause")
-      .setEmoji(isPlaying ? "⏸️" : "▶️")
-      .setStyle(isPlaying ? ButtonStyle.Success : ButtonStyle.Primary),
-    ButtonBuilder()
-      .setCustomId("music_next")
-      .setEmoji("⏭")
-      .setStyle(ButtonStyle.Secondary)
-      .setDisabled(!queue || queue.songs.length < 2),
-    ButtonBuilder()
-      .setCustomId("music_shuffle")
-      .setEmoji("🔀")
-      .setStyle(ButtonStyle.Secondary)
-      .setDisabled(!queue || queue.songs.length < 3),
-    ButtonBuilder()
-      .setCustomId("music_fav")
-      .setEmoji("❤️")
-      .setStyle(ButtonStyle.Danger)
-  );
-
-  return [row];
+function progress(queue, song) {
+  if (song.isLive || !song.duration) return "🔴 En directo";
+  const position = Math.max(0, Math.min(16, Math.floor(16 * (queue.currentTime || 0) / song.duration)));
+  return `\`${queue.formattedCurrentTime} ${"━".repeat(position)}◆${"─".repeat(16 - position)} ${song.formattedDuration}\``;
 }
 
-async function updatePlayerMessage(queue, channel, messageId = null) {
-  const currentSong = queue?.songs?.[0];
-  const embed = createPlayerEmbed(queue, currentSong);
-  const components = createPlayerButtons(queue);
+function button(action, emoji, disabled, label, primary = false) {
+  const b = new ButtonBuilder().setCustomId("music_" + action).setEmoji(emoji)
+    .setStyle(primary ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(disabled);
+  if (label) b.setLabel(label);
+  return b;
+}
 
-  try {
-    if (messageId) {
-      const message = await channel.messages.fetch(messageId);
-      await message.edit({ embeds: [embed], components });
-      return message;
-    } else {
-      const message = await channel.send({ embeds: [embed], components });
-      return message;
-    }
-  } catch (error) {
-    console.error("[PlayerUI] Error updating player:", error.message);
-    return null;
+function panel(queue, previousScene, existingUrl) {
+  const [song, next] = queue.songs;
+  const scene = !song ? "descanso" : queue.paused ? "pausa" : "tocando";
+  const name = scene + ".png";
+  const box = new ContainerBuilder().setAccentColor(!song ? 0x9380d7 : queue.paused ? 0xffb54e : 0x65e0c3);
+  box.addMediaGalleryComponents(new MediaGalleryBuilder().addItems({
+    media: { url: scene === previousScene && existingUrl ? existingUrl : "attachment://" + name },
+    description: { tocando: "El búho toca el laúd", pausa: "Una jarra en el intermedio", descanso: "El búho duerme" }[scene],
+  }));
+  const text = content => box.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
+  if (!song) {
+    text("## La Taberna del Búho\nEl bardo guardó su laúd. Despiértalo con \u0060/play\u0060.");
+  } else {
+    const count = queue.songs.length - 1;
+    text(`-# LA TABERNA DEL BÚHO   ·   ${queue.paused ? "INTERMEDIO" : "EN EL ESCENARIO"}\n## ${title(song.name)}\n${progress(queue, song)}\n-# Pedido de ${title(song.user?.username || "la casa", 32)}   ·   Volumen ${queue.volume}%   ·   ${["Sin repetir", "Repite pista", "Repite cola"][queue.repeatMode]}`);
+    box.addActionRowComponents(new ActionRowBuilder().addComponents(
+      button("prev", "⏮️", !queue.previousSongs?.length),
+      button("play_pause", queue.paused ? "▶️" : "⏸️", false, queue.paused ? "Seguir" : "Pausa", true),
+      button("next", "⏭️", !next),
+      button("shuffle", "🔀", count < 2),
+      button("fav", "❤️", !song.url),
+    ));
+    box.addSeparatorComponents(s => s);
+    text(next ? `**Después**  ·  ${title(next.name, 65)}\n-# ${count} en espera` : "La próxima pieza la eliges tú. Usa \u0060/play\u0060.");
+    box.addActionRowComponents(new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder().setCustomId("music_menu").setPlaceholder("Explorar la taberna").addOptions(
+        { label: "El repertorio", value: "queue", emoji: "📜", description: "Ver la cola y los números de las canciones" },
+        { label: "Mis favoritas", value: "favorites", emoji: "❤️", description: "Abrir mi colección privada" },
+        { label: "La mesa del bardo", value: "settings", emoji: "🎛️", description: "Cambiar el volumen o la repetición" },
+      )));
   }
+  const payload = { components: [box], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+  if (scene !== previousScene) {
+    payload.files = [{ attachment: path.join(__dirname, "../assets/taberna", name), name }];
+    payload.attachments = [];
+  }
+  return { payload, scene };
 }
 
-module.exports = {
-  createPlayerEmbed,
-  createPlayerButtons,
-  updatePlayerMessage,
-};
+module.exports = { panel, title, progress };

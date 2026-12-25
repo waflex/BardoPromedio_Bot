@@ -1,140 +1,80 @@
-const { getQueueId, getSongByQueueId } = require("../Utils/musicUtils");
-const { updatePlayerMessage } = require("../Utils/playerUI");
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require("discord.js");
+const { refresh, isCurrent } = require("../Utils/tavern");
+const { title } = require("../Utils/playerUI");
+const { getQueueId } = require("../Utils/musicUtils");
+const UserPlaylist = require("../Models/UserPlaylist");
+const favorites = require("../Utils/favorites");
+
+function controls(id, buttons) {
+  return new ActionRowBuilder().addComponents(buttons.map(([key, label, disabled = false]) =>
+    new ButtonBuilder().setCustomId(`music_private:${id}:${key}`).setLabel(label)
+      .setStyle(ButtonStyle.Secondary).setDisabled(disabled)));
+}
+
+function page(queue, songs, tab, requested, id) {
+  const favorites = tab === "favorites";
+  const pages = Math.max(1, Math.ceil(songs.length / 6));
+  const index = Math.min(pages - 1, Math.max(0, requested));
+  const rows = songs.slice(index * 6, index * 6 + 6).map((song, offset) => {
+    const key = favorites ? index * 6 + offset + 1 : "#" + getQueueId(queue.id, song);
+    return `**${key}**  ${title(favorites ? song.title : song.name, 80)}`;
+  });
+  const empty = favorites ? "Pulsa el corazón en el escenario para guardar una canción." : "No hay más canciones en espera.";
+  return {
+    content: `## ${favorites ? "❤️ Mis favoritas" : "📜 El repertorio"}\n${rows.join("\n") || empty}\n-# Página ${index + 1} de ${pages}`,
+    components: pages === 1 ? [] : [controls(id, [
+      [tab + ":" + (index - 1), "Anterior", index === 0],
+      [tab + ":" + (index + 1), "Siguiente", index === pages - 1],
+    ])],
+  };
+}
 
 module.exports = async (client, interaction) => {
-  if (!interaction.isButton()) return;
-
-  const customId = interaction.customId;
-  if (!customId.startsWith("music_")) return;
-
+  if (!interaction.customId.startsWith("music_")) return;
   const queue = client.distube.getQueue(interaction.guild);
-  const member = interaction.member;
+  const [key, panelId, action, number] = interaction.customId.split(":");
+  const privateView = key === "music_private";
+  const id = privateView ? panelId : interaction.message.id;
+  const alert = content => interaction.reply({ content, flags: MessageFlags.Ephemeral });
+  if (!queue?.songs.length || !isCurrent(queue, id)) return alert("Este escenario ya cerró. Usa el panel actual.");
+  const op = privateView ? action : key === "music_menu" ? interaction.values[0] : key.slice(6);
+  const personal = ["queue", "favorites", "fav"].includes(op);
+  if (!personal && (!queue.voiceChannel || interaction.member?.voice?.channelId !== queue.voiceChannel.id)) {
+    return alert("Únete al canal de voz del bardo para controlar la música.");
+  }
 
-  // Check if user is in voice channel
-  if (!member.voice.channel) {
-    return interaction.reply({
-      content: "¡Debes estar en un canal de voz!",
-      ephemeral: true,
+  const song = queue.songs[0];
+  const filter = favorites.filterFor(interaction.user.id);
+  if (privateView || (!personal && op !== "settings")) await interaction.deferUpdate();
+  else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const show = data => interaction.editReply({ ...data, allowedMentions: { parse: [] } });
+  if (op === "fav") {
+    if (!song.url) return show({ content: "Esta pista no tiene enlace." });
+    const saved = await favorites.save(interaction.user.id, song);
+    return show({ content: saved ? "❤️ Guardada en **Favoritas**." : "Ya está en tus favoritas." });
+  }
+  if (op === "queue" || op === "favorites") {
+    const songs = op === "queue" ? queue.songs.slice(1) : (await UserPlaylist.findOne(filter).lean())?.songs || [];
+    return show(page(queue, songs, op, Number(number) || 0, id));
+  }
+  switch (op) {
+    case "play_pause": queue.paused ? queue.resume() : queue.pause(); break;
+    case "next": if (queue.songs.length > 1) await queue.skip(); break;
+    case "prev": if (queue.previousSongs.length) await queue.previous(); break;
+    case "shuffle": await queue.shuffle(); break;
+    case "up": queue.setVolume(Math.min(100, queue.volume + 10)); break;
+    case "down": queue.setVolume(Math.max(0, queue.volume - 10)); break;
+    case "loop": queue.setRepeatMode(); break;
+    case "settings": break;
+    default: return;
+  }
+  if (privateView || op === "settings") {
+    await show({
+      content: `## 🎛️ La mesa del bardo\nVolumen **${queue.volume}%** · Repetición **${["desactivada", "pista", "cola"][queue.repeatMode]}**\n-# Los cambios se escuchan en toda la sala.`,
+      components: [controls(id, [["down", "−10", queue.volume <= 0], ["up", "+10", queue.volume >= 100], ["loop", "Repetición"]])],
     });
   }
-
-  try {
-    switch (customId) {
-      case "music_play_pause": {
-        if (!queue) {
-          return interaction.reply({ content: "No hay música reproduciéndose.", ephemeral: true });
-        }
-
-        if (queue.paused) {
-          queue.resume();
-          await interaction.reply({ content: "▶️ Reproducción reanudada.", ephemeral: true });
-        } else {
-          queue.pause();
-          await interaction.reply({ content: "⏸️ Reproducción pausada.", ephemeral: true });
-        }
-        break;
-      }
-
-      case "music_next": {
-        if (!queue || queue.songs.length < 2) {
-          return interaction.reply({ content: "No hay más canciones en la cola.", ephemeral: true });
-        }
-        queue.skip();
-        await interaction.reply({ content: "⏭ Canción saltada.", ephemeral: true });
-        break;
-      }
-
-      case "music_prev": {
-        if (!queue || queue.songs.length < 2) {
-          return interaction.reply({ content: "No hay canción anterior.", ephemeral: true });
-        }
-        // DisTube doesn't have built-in prev, but we can skip to previous if available
-        await interaction.reply({ content: "⏮ Función anterior no disponible aún.", ephemeral: true });
-        break;
-      }
-
-      case "music_shuffle": {
-        if (!queue || queue.songs.length < 3) {
-          return interaction.reply({ content: "Necesitas al menos 3 canciones para mezclar.", ephemeral: true });
-        }
-        queue.shuffle();
-        await interaction.reply({ content: "🔀 Cola mezclada.", ephemeral: true });
-        break;
-      }
-
-      case "music_fav": {
-        if (!queue || !queue.songs[0]) {
-          return interaction.reply({ content: "No hay música reproduciéndose.", ephemeral: true });
-        }
-
-        const currentSong = queue.songs[0];
-        const userId = interaction.user.id;
-
-        // Add to user's favorites playlist or create one
-        const UserPlaylist = require("../Models/UserPlaylist");
-        let favPlaylist = await UserPlaylist.findOne({
-          userId,
-          guildId: null,
-          name: "Favoritas",
-        });
-
-        if (!favPlaylist) {
-          favPlaylist = await UserPlaylist.create({
-            userId,
-            guildId: null,
-            name: "Favoritas",
-            description: "Mis canciones favoritas",
-            isPublic: false,
-            songs: [],
-          });
-        }
-
-        favPlaylist.songs.push({
-          songId: `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          title: currentSong.name,
-          artist: currentSong.artist || "Unknown",
-          url: currentSong.url || currentSong.streamURL,
-          duration: currentSong.formattedDuration,
-          addedAt: new Date(),
-        });
-
-        await favPlaylist.save();
-
-        await interaction.reply({ content: "❤️ Agregado a **Favoritas**.", ephemeral: true });
-        break;
-      }
-    }
-
-    // Update player message after action
-    try {
-      const updatedQueue = client.distube.getQueue(interaction.guild);
-      if (updatedQueue) {
-        const guildConfig = await require("../Models/GuildConfig").findOne({
-          guildId: interaction.guild.id,
-        });
-
-        if (guildConfig?.musicChannelId) {
-          const musicChannel = interaction.guild.channels.cache.get(guildConfig.musicChannelId);
-          if (musicChannel && guildConfig.musicChannelMessageId) {
-            await updatePlayerMessage(
-              updatedQueue,
-              musicChannel,
-              guildConfig.musicChannelMessageId
-            );
-          }
-        }
-      }
-    } catch (updateError) {
-      console.error("[musicButton] Error updating player:", updateError.message);
-    }
-
-  } catch (error) {
-    console.error("[musicButton] Error:", error);
-    if (!interaction.replied) {
-      await interaction.reply({
-        content: `❌ Error: ${error.message}`,
-        ephemeral: true,
-      });
-    }
-  }
+  if (op !== "settings") await refresh(queue);
 };
+
+module.exports.page = page;

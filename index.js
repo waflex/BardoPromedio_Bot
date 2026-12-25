@@ -30,6 +30,7 @@ function createClient() {
   const binary = require("ffmpeg-static");
   const ffmpegPath = binary && existsSync(binary) ? binary : "ffmpeg";
   client.distube = new DisTube(client, {
+    savePreviousSongs: true,
     emitNewSongOnly: true,
     emitAddSongWhenCreatingQueue: false,
     emitAddListWhenCreatingQueue: false,

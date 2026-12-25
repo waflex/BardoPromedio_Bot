@@ -1,5 +1,5 @@
 const { SlashCommandBuilder } = require("discord.js");
-const { checkQueue, getSongByQueueId } = require("../../Utils/musicUtils");
+const { checkQueue, getQueueId } = require("../../Utils/musicUtils");
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -14,7 +14,7 @@ module.exports = {
     if (!queue) return;
 
     const id = interaction.options.getInteger("id");
-    const song = getSongByQueueId(interaction.guildId, id);
+    const song = queue.songs.slice(1).find(item => getQueueId(interaction.guildId, item) === id);
 
     if (!song) {
       return interaction.reply({
@@ -24,8 +24,8 @@ module.exports = {
     }
 
     try {
-      const queueIndex = queue.songs.findIndex((s) => s.url === song.url);
-      if (queueIndex > -1) {
+      const queueIndex = queue.songs.indexOf(song, 1);
+      if (queueIndex > 0) {
         queue.songs.splice(queueIndex, 1);
         return interaction.reply({
           content: `✅ Canción **${song.title || song.name}** (ID #${id}) eliminada de la cola.`,

@@ -30,37 +30,31 @@ function checkQueue(client, interaction) {
   return queue;
 }
 
-// Queue IDs storage (temporary, in-memory)
-const queueIds = new Map(); // guildId -> { counter: number, songs: Map<number, song> }
+// Weak keys avoid retaining expired songs when a playlist is long.
+const queueIds = new Map();
 
 function getQueueId(guildId, song) {
-  if (!queueIds.has(guildId)) {
-    queueIds.set(guildId, { counter: 0, songs: new Map() });
-  }
-
-  const queueData = queueIds.get(guildId);
-  queueData.counter += 1;
-  const id = queueData.counter;
-  queueData.songs.set(id, song);
-
-  // Clean up old entries (keep last 50)
-  if (queueData.songs.size > 50) {
-    const keys = Array.from(queueData.songs.keys());
-    const keysToDelete = keys.sort((a, b) => a - b).slice(0, -50);
-    keysToDelete.forEach(key => queueData.songs.delete(key));
-  }
-
-  return id;
-}
-
-function getSongByQueueId(guildId, id) {
-  const queueData = queueIds.get(guildId);
-  if (!queueData) return null;
-  return queueData.songs.get(id) || null;
+  if (!queueIds.has(guildId)) queueIds.set(guildId, { counter: 0, ids: new WeakMap() });
+  const data = queueIds.get(guildId);
+  if (!data.ids.has(song)) data.ids.set(song, ++data.counter);
+  return data.ids.get(song);
 }
 
 function clearQueueIds(guildId) {
   queueIds.delete(guildId);
 }
 
-module.exports = { checkVoiceChannel, checkQueue, getQueueId, getSongByQueueId, clearQueueIds };
+async function musicQueue(interaction, control = false) {
+  const queue = interaction.guild && interaction.client.distube.getQueue(interaction.guild);
+  if (!queue?.songs.length) {
+    await interaction.reply({ content: "La taberna todavía no tiene música.", flags: 64 });
+    return null;
+  }
+  if (control && (!queue.voiceChannel || interaction.member?.voice?.channelId !== queue.voiceChannel.id)) {
+    await interaction.reply({ content: "Únete al canal de voz del bardo para controlar la música.", flags: 64 });
+    return null;
+  }
+  return queue;
+}
+
+module.exports = { checkVoiceChannel, checkQueue, getQueueId, clearQueueIds, musicQueue };
