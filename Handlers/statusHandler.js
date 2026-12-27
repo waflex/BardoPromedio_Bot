@@ -35,68 +35,34 @@ if (statusMessageId) {
   console.log(`[ServerStatus] ID de mensaje previo cargado: ${statusMessageId}`);
 }
 
-// ─── Formato de jugadores ─────────────────────────────────────────────────────
-function formatPlayers(players, maxPlayers) {
-  if (!players) return "👥 Jugadores: `—`";
-  return `👥 Jugadores: \`${players.current}/${players.max ?? maxPlayers}\``;
-}
-
-// ─── Construcción del embed ───────────────────────────────────────────────────
-async function buildEmbed() {
-  const services = await getAllServiceStatuses();
-  const allOnline = services.every((s) => s.active);
-
+function buildEmbed(services) {
+  const offline = services.filter(s => s.status === "offline").map(s => s.name);
+  const unknown = services.filter(s => s.status === "unknown").map(s => s.name);
+  const summary = [];
+  if (offline.length) summary.push("🔴 Apagados: **" + offline.join(", ") + "**");
+  if (unknown.length) summary.push("🟡 Sin respuesta: **" + unknown.join(", ") + "**");
+  if (!services.length) summary.push("No se detectaron servidores. Comprueba el acceso del monitor.");
   const embed = new EmbedBuilder()
-    .setTitle("🖥️  Estado del Servidor")
-    .setColor(allOnline ? 0x43b581 : 0xf04747)
+    .setTitle("🖥️ Estado de los servidores")
+    .setColor(offline.length ? 0xf04747 : unknown.length || !services.length ? 0xffb54e : 0x43b581)
     .setTimestamp()
-    .setFooter({ text: `Actualización cada ${UPDATE_INTERVAL / 1000}s` });
-
-  if (allOnline) {
-    embed.setDescription("✅  Todos los servicios están operativos.");
-  } else {
-    const caidos = services.filter((s) => !s.active).map((s) => s.name);
-    embed.setDescription(`⚠️  Servicios caídos: **${caidos.join(", ")}**`);
-  }
+    .setFooter({ text: "Actualización cada " + UPDATE_INTERVAL / 1000 + "s" })
+    .setDescription(summary.join("\n") || "✅ Todos los servidores detectados responden.");
 
   for (const svc of services) {
-    let statusLines;
-    if (svc.active && svc.restarted) {
-      statusLines = [
-        `🔄 **Reiniciado recientemente**`,
-        `⏱️ Uptime: \`${svc.uptime}\``,
-        formatPlayers(svc.players, svc.maxPlayers),
-      ];
-    } else if (svc.active) {
-      statusLines = [
-        `🟢 **En línea**`,
-        `⏱️ Uptime: \`${svc.uptime}\``,
-        formatPlayers(svc.players, svc.maxPlayers),
-      ];
-    } else {
-      statusLines = [`🔴 **Caído / Detenido**`];
-    }
-
-    embed.addFields({
-      name: `${svc.emoji}  ${svc.name}`,
-      value: statusLines.join("\n"),
-      inline: true,
-    });
+    const labels = {
+      online: "🟢 **En línea**", idle: "🟢 **En línea · Sin mundo activo**",
+      offline: "🔴 **Apagado**", unknown: "🟡 **Sin respuesta**",
+    };
+    const lines = [labels[svc.status]];
+    if (svc.restarted) lines.push("🔄 Reiniciado recientemente");
+    if (svc.active && svc.uptime) lines.push("⏱️ Activo desde hace " + svc.uptime);
+    if (svc.players) lines.push("👥 Jugadores: " + svc.players.current + (svc.players.max == null ? "" : "/" + svc.players.max));
+    embed.addFields({ name: svc.emoji + "  " + svc.name, value: lines.join("\n"), inline: true });
   }
-
   return embed;
 }
 
-// ─── Limpiar mensajes ajenos en el canal ─────────────────────────────────────
-async function clearChannel(channel) {
-  try {
-    const messages = await channel.messages.fetch({ limit: 50 });
-    const toDelete = messages.filter((m) => m.author.id !== channel.client.user.id);
-    for (const [, msg] of toDelete) await msg.delete().catch(() => {});
-  } catch (_) {}
-}
-
-// ─── Publicar o editar el mensaje de estado ───────────────────────────────────
 async function postOrUpdateStatus(client) {
   if (!STATUS_CHANNEL_ID) {
     console.warn("[ServerStatus] STATUS_CHANNEL_ID no definido en .env");
@@ -109,8 +75,7 @@ async function postOrUpdateStatus(client) {
     return;
   }
 
-  await clearChannel(channel);
-  const embed = await buildEmbed();
+  const embed = buildEmbed(await getAllServiceStatuses());
 
   // Intentar editar el mensaje existente
   if (statusMessageId) {
@@ -140,4 +105,4 @@ function startStatusMonitor(client) {
   console.log(`[ServerStatus] Monitor iniciado. Canal: ${STATUS_CHANNEL_ID} | Intervalo: ${UPDATE_INTERVAL / 1000}s`);
 }
 
-module.exports = { startStatusMonitor };
+module.exports = { startStatusMonitor, buildEmbed };

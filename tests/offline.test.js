@@ -204,3 +204,30 @@ test("Seek valida la duración y requiere compartir el canal de voz", async () =
   await command.execute(interaction);
   assert.equal(called, 40);
 });
+test("Monitor: distingue ausentes, apagados y consultas sin respuesta", () => {
+  const { statusOf } = require("../Services/serverStatus");
+  const { buildEmbed } = require("../Handlers/statusHandler");
+  assert.equal(statusOf(null, null), null);
+  assert.equal(statusOf(null, { stopped: true }), "offline");
+  assert.equal(statusOf(null, { stopped: false }), "unknown");
+  assert.equal(statusOf({}, { stopped: true }), "online");
+  assert.equal(statusOf({ idle: true }), "idle");
+  const embed = buildEmbed([
+    { name: "Minecraft", emoji: "⛏️", status: "online", active: true, players: { current: 0, max: 20 } },
+    { name: "Foundry", emoji: "🎲", status: "offline" },
+  ]).toJSON();
+  assert.match(embed.fields[0].value, /0\/20/);
+  assert.match(embed.fields[1].value, /Apagado/);
+  assert.ok(!buildEmbed([]).toJSON().fields?.length);
+});
+
+test("Consultas de Minecraft y Steam toleran paquetes incompletos", () => {
+  const { parseStatus, parseInfo } = require("../Services/gameQueries");
+  const json = Buffer.from(JSON.stringify({ players: { online: 0, max: 30 } }));
+  const packet = Buffer.concat([Buffer.from([json.length + 2, 0, json.length]), json]);
+  assert.equal(parseStatus(packet.subarray(0, 8)), undefined);
+  assert.deepEqual(parseStatus(packet).players, { current: 0, max: 30 });
+  const response = Buffer.from("ffffffff491161006200630064000100030a", "hex");
+  assert.equal(parseInfo(response.subarray(0, 12)), null);
+  assert.deepEqual(parseInfo(response), { current: 3, max: 10 });
+});

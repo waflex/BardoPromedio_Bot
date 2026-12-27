@@ -1,27 +1,39 @@
 name: Deploy to VPS
-
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bardo-production
+  cancel-in-progress: false
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-
+    timeout-minutes: 12
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v3
-
-      - name: Deploy to VPS via SSH
-        uses: appleboy/ssh-action@v1.0.0
+      - uses: actions/checkout@v4
         with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          port: ${{ secrets.VPS_SSH_PORT }}
-          script: |
-            cd /root/bardo-promedio
-            git pull origin main
-            npm install
-            sudo systemctl restart discordbot
+          persist-credentials: false
+      - name: Publicar la revisi?n en Server
+        env:
+          VPS_HOST: ${{ secrets.BARDO_HOST }}
+          VPS_USER: ${{ secrets.BARDO_USER }}
+          VPS_PORT: ${{ secrets.BARDO_SSH_PORT }}
+          VPS_KEY: ${{ secrets.BARDO_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.BARDO_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -f "$dir/key" "$dir/hosts" && rmdir "$dir"' EXIT
+          printf '%s\n' "$VPS_KEY" > "$dir/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$dir/hosts"
+          git archive --format=tar.gz "$GITHUB_SHA" | ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$dir/hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 \
+            -i "$dir/key" -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" "deploy $GITHUB_SHA"
