@@ -26,7 +26,7 @@
     "@snazzah/davey": "^0.1.11",
     "@twurple/api": "^7.3.0",
     "@twurple/auth": "^7.3.0",
-    "anime-actions": "^1.0.6",
+    "anime-actions": "^2.1.2",
     "ascii-table": "^0.0.9",
     "discord.js": "^14.19.1",
     "distube": "^5.2.3",
