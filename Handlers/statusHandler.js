@@ -9,7 +9,7 @@ const UPDATE_INTERVAL = parseInt(process.env.STATUS_UPDATE_INTERVAL) || 60_000;
 
 // ─── Persistencia del ID del mensaje ─────────────────────────────────────────
 // Guarda el ID en un archivo junto al bot para que sobreviva reinicios
-const ID_FILE = path.join(__dirname, "..", "status_message_id.json");
+const ID_FILE = process.env.STATUS_MESSAGE_FILE || path.join(__dirname, "..", "status_message_id.json");
 
 function loadMessageId() {
   try {
