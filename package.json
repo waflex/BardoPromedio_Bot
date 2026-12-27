@@ -25,7 +25,7 @@
     "@distube/yt-dlp": "^2.0.1",
     "@snazzah/davey": "^0.1.11",
     "@twurple/api": "^7.3.0",
-    "@twurple/auth": "^7.3.0",
+    "@twurple/auth": "^8.2.0",
     "anime-actions": "^1.0.6",
     "ascii-table": "^0.0.9",
     "discord.js": "^14.19.1",
